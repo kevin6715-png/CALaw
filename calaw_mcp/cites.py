@@ -174,6 +174,6 @@ def parse_citation(text: str) -> Citation | None:
 def leginfo_url(code: str, section: str, article: str | None = None) -> str:
     base = "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml"
     if code == "CONS":
-        url = f"{base}?lawCode=CONS&sectionNum=SEC.%20{section}."
+        url = f"{base}?lawCode=CONS&sectionNum=SEC.%20{normalize_section(section)}."
         return url + (f"&article={article}" if article else "")
     return f"{base}?lawCode={code}&sectionNum={section}."
