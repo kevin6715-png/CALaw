@@ -48,9 +48,36 @@ def _hierarchy(row) -> dict:
     return {k: row[k] for k in ("division", "title", "part", "chapter", "article") if row[k]}
 
 
+_DATE = r"((?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})"
+_OP_START = re.compile(r"\boperative\s+(?:on\s+(?:or\s+after\s+)?)?" + _DATE, re.I)
+_OP_END = re.compile(r"\b(?:Repealed as of|Inoperative)\s+" + _DATE, re.I)
+
+
+def _iso(d: str) -> str | None:
+    try:
+        return dt.datetime.strptime(d, "%B %d, %Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+def operative_window(row) -> tuple[str | None, str | None]:
+    """(operative_from, operative_until) from effective date and the history line."""
+    hist = row["history"] or ""
+    start = row["effective_date"]
+    m = _OP_START.search(hist)
+    if m and (d := _iso(m.group(1))) and (not start or d > start):
+        start = d
+    m = _OP_END.search(hist)
+    end = _iso(m.group(1)) if m else None
+    return start, end
+
+
 def _version_payload(row, include_text: bool = True) -> dict:
+    op_from, op_until = operative_window(row)
     out = {
         "effective_date": row["effective_date"],
+        "operative_from": op_from,
+        "operative_until": op_until,
         "history": row["history"],
         "enacted_or_amended_by": " ".join(
             x for x in (
@@ -83,12 +110,12 @@ def _current_rows(conn, cit: Citation) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def _heading_for(conn, code: str, section: str) -> dict | None:
+def _heading_for(conn, code: str, version_id: str | None) -> dict | None:
     row = conn.execute(
         "SELECT n.* FROM toc_sections s JOIN toc_nodes n "
         "ON n.law_code=s.law_code AND n.treepath=s.treepath "
-        "WHERE s.law_code=? AND s.section_key=? LIMIT 1",
-        (code, normalize_section(section)),
+        "WHERE s.version_id=? LIMIT 1",
+        (version_id,),
     ).fetchone()
     if not row:
         return None
@@ -131,9 +158,15 @@ def lookup_section(conn, citation=None, code=None, section=None, article=None,
         }
 
     as_of = as_of_date or dt.date.today().isoformat()
-    in_force = [r for r in rows if not r["effective_date"] or r["effective_date"] <= as_of]
-    future = [r for r in rows if r["effective_date"] and r["effective_date"] > as_of]
-    primary = in_force[-1] if in_force else rows[0]
+    windows = {id(r): operative_window(r) for r in rows}
+    in_force = [r for r in rows
+                if (not windows[id(r)][0] or windows[id(r)][0] <= as_of)
+                and (not windows[id(r)][1] or as_of < windows[id(r)][1])]
+    future = [r for r in rows if windows[id(r)][0] and windows[id(r)][0] > as_of]
+    if in_force:
+        primary = max(in_force, key=lambda r: windows[id(r)][0] or "")
+    else:
+        primary = min(rows, key=lambda r: windows[id(r)][0] or "")
     others = [r for r in rows if r is not primary]
 
     out = {
@@ -145,13 +178,13 @@ def lookup_section(conn, citation=None, code=None, section=None, article=None,
         "section": primary["section_num"],
         "pinpoint_requested": cit.pinpoint,
         "hierarchy": _hierarchy(primary),
-        "toc": _heading_for(conn, cit.code, primary["section_num"]),
+        "toc": _heading_for(conn, cit.code, primary["version_id"]),
         **_version_payload(primary),
         "source_url": leginfo_url(cit.code, primary["section_num"], primary["article"]),
         "data_as_of": _meta(conn).get("snapshot"),
         "notice": DISCLAIMER,
     }
-    if in_force and len(in_force) > 1:
+    if len(in_force) > 1:
         out["warning"] = (
             "PUBINFO lists more than one version of this section as current. California "
             "often carries alternate versions (for example one operative until a date and "
@@ -160,9 +193,8 @@ def lookup_section(conn, citation=None, code=None, section=None, article=None,
     if others:
         out["other_versions"] = [_version_payload(r) for r in others]
     if future and primary not in future:
-        out.setdefault("warning", "")
-        out["warning"] = (out["warning"] + " A version with a later effective date exists; "
-                          "see other_versions.").strip()
+        out["warning"] = (out.get("warning", "") + " A version that becomes operative later "
+                          "exists; see other_versions.").strip()
     return out
 
 
@@ -277,16 +309,18 @@ def browse_code(conn, code: str, treepath: str | None = None) -> dict:
 def section_context(conn, citation=None, code=None, section=None, before: int = 2,
                     after: int = 2) -> dict:
     cit = _resolve(citation, code, section)
+    cur_rows = _current_rows(conn, cit)
     here = conn.execute(
-        "SELECT treepath, section_order FROM toc_sections WHERE law_code=? AND section_key=? LIMIT 1",
-        (cit.code, cit.section),
-    ).fetchone()
+        "SELECT treepath, section_order FROM toc_sections WHERE version_id=? LIMIT 1",
+        (cur_rows[-1]["version_id"],),
+    ).fetchone() if cur_rows else None
     if not here:
         return {"found": False, "message": "Section not in the table of contents.",
                 "section": lookup_section(conn, code=cit.code, section=cit.section)}
     rows = conn.execute(
-        "SELECT section_num, section_order FROM toc_sections WHERE law_code=? AND treepath=? "
-        "ORDER BY section_order",
+        "SELECT s.section_num, s.section_order, v.article FROM toc_sections s "
+        "LEFT JOIN section_versions v ON v.version_id = s.version_id AND v.removed_on IS NULL "
+        "WHERE s.law_code=? AND s.treepath=? ORDER BY s.section_order",
         (cit.code, here["treepath"]),
     ).fetchall()
     idx = next(i for i, r in enumerate(rows) if r["section_order"] == here["section_order"])
@@ -298,7 +332,8 @@ def section_context(conn, citation=None, code=None, section=None, before: int = 
         "toc_heading": node["heading"] if node else None,
         "treepath": here["treepath"],
         "sections": [
-            {k: v for k, v in lookup_section(conn, code=cit.code, section=r["section_num"]).items()
+            {k: v for k, v in lookup_section(conn, code=cit.code, section=r["section_num"],
+                                             article=r["article"]).items()
              if k in ("citation", "section", "effective_date", "history", "text", "found")}
             for r in picked
         ],

@@ -46,7 +46,7 @@ SECTIONS = [
      "Amended by Stats. 2009. Repealed as of January 1, 2027.",
      caml("(a) The Legislature finds and declares that there has been a disturbing increase in lawsuits (old)."),
      "Y"),
-    ("CCP2", "CCP", "425.16.", "2027-01-01", None, None, "2.", "2.", None,
+    ("CCP2", "CCP", "425.16.", "2026-01-01", None, None, "2.", "2.", None,
      "Added by Stats. 2026. Operative January 1, 2027.",
      caml("(a) The Legislature finds and declares that there has been a disturbing increase in lawsuits (new)."),
      "Y"),
@@ -89,7 +89,8 @@ def make_zip(path: Path, sections=SECTIONS) -> Path:
         zf.writestr("LAW_TOC_TBL.dat", "\n".join(toc) + "\n")
         ts = []
         for i, (code, tp, sec, order) in enumerate(TOC_SECTIONS):
-            row = [f"T{i}", code, tp, sec, order, None, None, None, None, "x", None, None, i]
+            sid = next(x[0] for x in SECTIONS if x[1] == code and x[2] == sec)
+            row = [f"T{i}", code, tp, sec, order, None, None, None, None, "x", None, f"V{sid}", i]
             ts.append("\t".join(q(v) for v in row))
         zf.writestr("LAW_TOC_SECTIONS_TBL.dat", "\n".join(ts) + "\n")
         lines = []
