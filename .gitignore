@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+*.db
+*.db-*
+downloads/
+*.zip
+!tests/fixtures/*.zip
+.pytest_cache/

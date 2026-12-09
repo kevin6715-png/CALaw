@@ -1,0 +1,48 @@
+name: Update database
+
+# Weekly: download the Legislature's PUBINFO session file, apply it on top of the
+# previous database (so version history accumulates), and publish calaw.db.gz as a
+# release asset.
+on:
+  schedule:
+    - cron: "0 12 * * 1"   # Mondays 12:00 UTC; PUBINFO session file refreshes Sunday night
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CALAW_DB: ${{ github.workspace }}/calaw.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --group dev
+      - run: uv run pytest -q
+      - name: Fetch previous database
+        run: |
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern calaw.db.gz --dir prev; then
+            gunzip -c prev/calaw.db.gz > "$CALAW_DB"
+          else
+            echo "No previous release; starting fresh."
+          fi
+      - name: Build
+        run: uv run calaw-mcp build --work-dir downloads | tee build.json
+      - name: Smoke test
+        run: |
+          uv run calaw-mcp lookup "Pen. Code § 187" | grep -q '"found": true'
+          uv run calaw-mcp stats
+      - name: Publish release
+        run: |
+          gzip -9 -c "$CALAW_DB" > calaw.db.gz
+          snap=$(uv run python -c "import json;print(json.load(open('build.json'))['snapshot'])")
+          tag="db-$snap"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" calaw.db.gz --clobber
+          else
+            gh release create "$tag" calaw.db.gz --title "Database $snap" --notes-file build.json --latest
+          fi
