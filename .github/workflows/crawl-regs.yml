@@ -9,8 +9,6 @@ name: Crawl regulations
 on:
   schedule:
     - cron: "20 */6 * * *"
-  push:  # TEMP: test run from the PR branch
-    branches: [claude/project-thread-761s1y]
   workflow_dispatch:
     inputs:
       max_minutes:
@@ -62,7 +60,7 @@ jobs:
           fi
       - name: Crawl
         if: steps.due.outputs.run == 'true'
-        run: uv run calaw-mcp crawl-regs --max-minutes "${{ inputs.max_minutes || (github.event_name == 'push' && '8') || '320' }}" --state-out state.json
+        run: uv run calaw-mcp crawl-regs --max-minutes "${{ inputs.max_minutes || '320' }}" --state-out state.json
       - name: Save progress
         if: always() && steps.due.outputs.run == 'true'
         run: |
