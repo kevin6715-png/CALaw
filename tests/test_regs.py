@@ -154,6 +154,13 @@ def test_crawl_is_resumable(tmp_path, monkeypatch):
     assert len(f.calls) == 6 and out["next_round_after"] == "2026-04-05"
 
 
+def test_skip_titles(tmp_path, monkeypatch):
+    monkeypatch.setattr(regs, "_today", lambda: "2026-01-05")
+    f = FakeFetcher(fake_site(1))
+    out = regs.crawl(tmp_path / "r.db", max_minutes=5, fetcher=f, skip_titles=("8",), log=lambda m: None)
+    assert f.calls == [R] and out["round_complete"] == "2026-01-05" and out["current_sections"] == 0
+
+
 def test_lookup_and_search(regs_db):
     conn = regs.connect(regs_db, readonly=True)
     r = rq.lookup_regulation(conn, "Cal. Code Regs., tit. 8, § 3203(a)")

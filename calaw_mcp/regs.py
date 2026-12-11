@@ -31,6 +31,9 @@ from platformdirs import user_data_dir
 from .regs_parse import BASE, ROOT_PATH, parse_section, parse_toc, section_path_info
 
 SCHEMA_VERSION = "1"
+# Title 24 (Building Standards Code) is mostly privately copyrighted model codes (ICC, NFPA)
+# that California adopts by reference; leave it out of a database that may be published.
+DEFAULT_SKIP_TITLES = ("24",)
 USER_AGENT = "calaw-mcp/0.1 (personal research; +https://github.com/kevin6715-png/Calwa-mcp)"
 
 SCHEMA = """
@@ -288,7 +291,7 @@ def _finish_round(conn, rnd: str, log) -> None:
 
 def crawl(db_path: Path | None = None, max_minutes: float = 330, max_pages: int | None = None,
           delay: float = 10.0, refresh_days: int = 90, fetcher: Fetcher | None = None,
-          log=print) -> dict:
+          skip_titles: tuple[str, ...] = DEFAULT_SKIP_TITLES, log=print) -> dict:
     """Run the crawl until the time or page budget is spent. Safe to stop at any point."""
     conn = connect(db_path)
     _meta_set(conn, "schema_version", SCHEMA_VERSION)
@@ -324,7 +327,10 @@ def crawl(db_path: Path | None = None, max_minutes: float = 330, max_pages: int 
                 _finish_round(conn, rnd, log)
             break
         path, kind = row["path"], row["kind"]
-        if not fetcher.allowed(path):
+        info = section_path_info(path)
+        t = info[0] if info else (path[len(ROOT_PATH):].split("/")[1].removeprefix("title-")
+                                   if path != ROOT_PATH else None)
+        if t in skip_titles or not fetcher.allowed(path):
             with conn:
                 conn.execute("UPDATE reg_queue SET fetched_round=? WHERE path=?", (rnd, path))
             continue

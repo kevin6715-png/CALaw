@@ -34,7 +34,8 @@ browsing, and version tracking.
 
 > The CCR has no free official bulk download (the official site, govt.westlaw.com/calregs,
 > blocks automated access), so the regulations come from Cornell LII's free mirror,
-> which LII updates quarterly. Verify on the official site before relying on them.
+> which LII updates quarterly. Title 24 (the Building Standards Code, mostly copyrighted
+> model codes adopted by reference) is left out. Verify on the official site before relying on them.
 
 ## Install
 
