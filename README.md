@@ -37,6 +37,24 @@ browsing, and version tracking.
 > which LII updates quarterly. Title 24 (the Building Standards Code, mostly copyrighted
 > model codes adopted by reference) is left out. Verify on the official site before relying on them.
 
+### Case law (California Supreme Court and Courts of Appeal)
+
+| Tool | What it does |
+|---|---|
+| `lookup_case` | A decision by reporter citation (`17 Cal.3d 425`, `60 Cal.4th 1`, `1 Cal.App.5th 100`, `551 P.2d 334`) or case name, with court, date, docket number, all its citations and the opinion text (majority, concurrences, dissents), in pages for long opinions. |
+| `search_cases` | Full-text search of the opinions, with court, date range and published-only filters. Case names (`People v. Anderson`) work too. |
+| `find_cases_citing_statute` | Decisions that cite a code section or a section of the Constitution (`Pen. Code § 187`, `Code Civ. Proc. § 425.16`, `Cal. Const., art. I, § 7`), most-cited first. |
+| `find_cases_citing_regulation` | Decisions that cite a CCR section (`8 CCR 3203`). |
+| `get_case_citations` | Later California decisions that cite a case, or the cases it cites. |
+| `get_cases_stats` | Which data dump the cases come from and counts by court. |
+
+> Opinions come from [CourtListener](https://www.courtlistener.com/)'s free quarterly bulk
+> data (Free Law Project), which includes Harvard's Caselaw Access Project scans of the
+> official reports back to 1850. Older opinions are OCR text and may have errors.
+> Statute citations are found by pattern matching and count only citations that name the
+> code ("Pen. Code, § 187", "section 187 of the Penal Code"). Always check that a case
+> is still good law.
+
 ## Install
 
 Needs Python 3.11+ and [uv](https://docs.astral.sh/uv/).
@@ -104,6 +122,16 @@ after it finishes, runs skip until the next round is due 90 days later. You can 
 run `uv run calaw-mcp crawl-regs` yourself; it resumes where it left off. Set
 `CALAW_REGS_DB` to put the database elsewhere.
 
+### Case law
+
+`uv run calaw-mcp fetch-db --cases` downloads the case law database (several GB; it is
+split into parts in the `cases-latest` release and joined on download). It is built by
+`.github/workflows/build-cases.yml`, which checks every Wednesday for a new
+CourtListener dump (they come out quarterly) and rebuilds from scratch when there is
+one. `uv run calaw-mcp build-cases` does the same on your own machine, but it streams
+about 70 GB of compressed data and takes hours. Set `CALAW_CASES_DB` to put the
+database elsewhere.
+
 ## How it works
 
 - `calaw_mcp/pubinfo.py` reads the four code tables (`CODES_TBL`, `LAW_TOC_TBL`,
@@ -115,6 +143,9 @@ run `uv run calaw-mcp crawl-regs` yourself; it resumes where it left off. Set
   leginfo abbreviations).
 - `calaw_mcp/regs_parse.py` and `calaw_mcp/regs.py` parse LII's CCR pages and run the
   resumable crawl; `calaw_mcp/regs_queries.py` backs the regulation tools.
+- `calaw_mcp/cases.py` streams CourtListener's bulk CSVs and keeps the California
+  appellate decisions; `calaw_mcp/cases_text.py` cleans opinion text and finds statute
+  and regulation citations in it; `calaw_mcp/cases_queries.py` backs the case tools.
 - `calaw_mcp/server.py` exposes the tools with FastMCP.
 
 See `NOTICE.md` for sources and credits.
