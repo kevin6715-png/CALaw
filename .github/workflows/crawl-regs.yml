@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # lets a run start the next one
 
 concurrency:
   group: crawl-regs
@@ -59,6 +60,7 @@ jobs:
             echo "No saved progress; starting fresh."
           fi
       - name: Crawl
+        id: crawl
         if: steps.due.outputs.run == 'true'
         run: uv run calaw-mcp crawl-regs --max-minutes "${{ inputs.max_minutes || '320' }}" --state-out state.json
       - name: Save progress
@@ -75,3 +77,12 @@ jobs:
           fi
           gh release upload "$TAG" calregs.db.gz state.json --repo "$GITHUB_REPOSITORY" --clobber
           cat state.json
+      - name: Start the next run if the round isn't finished
+        # GitHub's cron schedule is unreliable (it can skip runs for hours), so each
+        # successful run queues the next one until the round is complete.
+        if: steps.crawl.outcome == 'success'
+        run: |
+          if [ "$(jq -r '.round_complete // ""' state.json)" = "" ] && [ "$(jq -r '.pages_due' state.json)" != "0" ]; then
+            gh workflow run crawl-regs.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.ref_name }}"
+            echo "Queued the next run."
+          fi
