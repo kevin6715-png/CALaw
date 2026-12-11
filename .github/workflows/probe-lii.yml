@@ -1,0 +1,33 @@
+name: Probe LII (temporary)
+on:
+  push:
+    branches: [claude/project-thread-761s1y]
+    paths: [.github/workflows/probe-lii.yml]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch sample pages
+        run: |
+          mkdir out
+          UA="calaw-mcp/0.1 (personal research; +https://github.com/kevin6715-png)"
+          get() {
+            curl -sS -L -A "$UA" -D "out/$1.headers" -o "out/$1.html" -w "$1 %{http_code} %{size_download} %{url_effective}\n" "$2" | tee -a out/summary.txt || true
+            sleep 3
+          }
+          get robots  "https://www.law.cornell.edu/robots.txt"
+          get root    "https://www.law.cornell.edu/regulations/california"
+          get title8  "https://www.law.cornell.edu/regulations/california/title-8"
+          get t25s    "https://www.law.cornell.edu/regulations/california/Cal-Code-Regs-Tit-25-Sec-1120"
+          get t2s     "https://www.law.cornell.edu/regulations/california/2-CCR-100"
+          get t22ss   "https://www.law.cornell.edu/regulations/california/Cal-Code-Regs-Tit-22-SS-70751"
+          get sitemap "https://www.law.cornell.edu/sitemap.xml"
+      - uses: actions/checkout@v4
+        with: {path: repo}
+      - run: |
+          cd repo && rm -rf probe-out && cp -r ../out probe-out
+          git config user.name github-actions && git config user.email github-actions@users.noreply.github.com
+          git add probe-out && git commit -qm "Probe output" && git push
