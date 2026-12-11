@@ -130,6 +130,8 @@ def db(tmp_path):
                         "came later. A \\ backslash.</p></opinion>"},
         {"id": "101", "author_str": "Clark", "type": "040dissent", "cluster_id": "10",
          "plain_text": "I dissent. Gov. Code, § 820.2 immunizes the decision."},
+        {"id": "102", "type": "010combined", "cluster_id": "10",
+         "plain_text": "Duplicate combined copy of the majority and dissent."},
         {"id": "200", "type": "010combined", "cluster_id": "20", "html_with_citations": OPINION_HTML},
         {"id": "300", "type": "010combined", "cluster_id": "30", "plain_text": "Pen. Code, § 187"},
     ])
@@ -139,7 +141,7 @@ def db(tmp_path):
     ])
     path = tmp_path / "calcases.db"
     stats = cases.build(DATE, path, str(src), log=lambda m: None)
-    assert stats["cases"] == 2 and stats["opinions"] == 3
+    assert stats["cases"] == 2 and stats["opinions"] == 4
     conn = cases.connect(path, readonly=True)
     yield conn
     conn.close()
@@ -152,6 +154,7 @@ def test_lookup_by_citation(db):
     assert r["court"] == "Cal. Supreme Ct."
     assert "duty to warn" in r["text"] and "DISSENT OPINION (Clark)" in r["text"]
     assert "A \\ backslash." in r["text"]
+    assert "Duplicate combined copy" not in r["text"]
     assert r["summary"] == "Duty to warn."
     assert cq.lookup_case(db, "551 P.2d 334")["case_id"] == 10
 
