@@ -1,0 +1,30 @@
+name: Probe calregs (temporary)
+
+on:
+  push:
+    branches: [claude/project-thread-761s1y]
+    paths: [.github/workflows/probe-calregs.yml]
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch sample pages
+        run: |
+          mkdir out
+          UA="calaw-mcp/0.1 (personal research; GitHub Actions)"
+          get() { # name url
+            curl -sS -L -A "$UA" -c jar -b jar -D "out/$1.headers" -o "out/$1.html" -w "$1 %{http_code} %{size_download} %{url_effective}\n" "$2" | tee -a out/summary.txt || true
+            sleep 3
+          }
+          get robots      "https://govt.westlaw.com/robots.txt"
+          get home        "https://govt.westlaw.com/calregs/"
+          get index       "https://govt.westlaw.com/calregs/Index"
+          get title1      "https://govt.westlaw.com/calregs/Browse/Home/California/CaliforniaCodeofRegulations?guid=I9C1B8F50D45A11DEA95CA4428EC25FA0&originationContext=documenttoc&transitionType=Default&contextData=(sc.Default)"
+          get search      "https://govt.westlaw.com/calregs/Search/Results?t_querytext=%22Cal.+Code+Regs.%22+tit.+8%2C+%C2%A7+3203&t_T1=8&t_S1=3203"
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calregs-probe
+          path: out
