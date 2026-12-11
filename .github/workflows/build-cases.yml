@@ -1,0 +1,88 @@
+name: Build case law
+
+# Builds the California case law database (calcases.db) from CourtListener's quarterly
+# bulk data and publishes it to the `cases-latest` release, gzipped and split into
+# parts under GitHub's 2 GB-per-file limit. CourtListener posts a new dump at the end of
+# each quarter; this checks weekly and only builds when there is a dump we haven't built.
+on:
+  schedule:
+    - cron: "0 15 * * 3"   # Wednesdays 15:00 UTC
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if the latest dump is already built"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-cases
+  cancel-in-progress: false
+
+env:
+  TAG: cases-latest
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --group dev && uv run pytest -q tests/test_cases.py
+      - name: Is there a new dump?
+        id: due
+        run: |
+          latest=$(uv run calaw-mcp build-cases --list-dumps | tail -1)
+          echo "Latest CourtListener dump: $latest"
+          built=""
+          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern build.json --dir prev 2>/dev/null; then
+            built=$(jq -r '.dump // ""' prev/build.json)
+          fi
+          echo "Already built: ${built:-none}"
+          echo "dump=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$latest" = "$built" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Make disk space
+        if: steps.due.outputs.run == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo apt-get install -y lbzip2 >/dev/null
+          df -h / "$RUNNER_TEMP"
+      - name: Build
+        if: steps.due.outputs.run == 'true'
+        run: |
+          # Work on whichever disk has more room (the database is many GB).
+          if [ "$(df --output=avail / | tail -1)" -gt "$(df --output=avail /mnt | tail -1)" ]; then
+            work="$RUNNER_TEMP/cases"; else work=/mnt/cases; fi
+          sudo mkdir -p "$work" && sudo chown "$USER" "$work"
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          export CALAW_CASES_DB="$work/calcases.db"
+          uv run calaw-mcp build-cases --dump "${{ steps.due.outputs.dump }}" | tee build.json
+          ls -la "$work"
+          uv run calaw-mcp cases-stats
+          uv run calaw-mcp case-lookup "17 Cal.3d 425" | head -c 1500
+          uv run calaw-mcp cases-citing "Pen. Code § 187" | head -c 1500
+      - name: Publish release
+        if: steps.due.outputs.run == 'true'
+        run: |
+          gzip -6 -c "$WORK/calcases.db" | split -b 1900M -d -a 3 - "$WORK/calcases.db.gz.part"
+          rm "$WORK/calcases.db"
+          ls -la "$WORK"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --latest=false \
+              --title "Case law database" \
+              --notes "California Supreme Court and Court of Appeal opinions from CourtListener's bulk data. Install with: calaw-mcp fetch-db --cases"
+          fi
+          gh release upload "$TAG" "$WORK"/calcases.db.gz.part* build.json --repo "$GITHUB_REPOSITORY" --clobber
+          # Drop leftover parts from an older, larger build.
+          for a in $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'); do
+            case "$a" in calcases.db.gz.part*) [ -f "$WORK/$a" ] || gh release delete-asset "$TAG" "$a" --repo "$GITHUB_REPOSITORY" -y ;; esac
+          done
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Case law database (CourtListener dump ${{ steps.due.outputs.dump }})"

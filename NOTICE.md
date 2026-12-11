@@ -15,6 +15,12 @@ robots.txt crawl delay is honored. The official CCR is published by the Office o
 Administrative Law at https://govt.westlaw.com/calregs. This project is not affiliated
 with or endorsed by LII, Cornell, OAL or Thomson Reuters.
 
+Case law comes from CourtListener's bulk data (https://www.courtlistener.com/help/api/bulk-data/),
+published free by Free Law Project, a 501(c)(3) nonprofit. It includes the Caselaw
+Access Project collection from the Harvard Law School Library, which Harvard released
+without restriction in 2024. Court opinions are public domain. Thank you to Free Law
+Project and Harvard; this project is not affiliated with or endorsed by either.
+
 ## Third-party code and design
 
 - `calaw_mcp/caml.py` and the PUBINFO format notes in `calaw_mcp/pubinfo.py` are

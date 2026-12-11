@@ -9,7 +9,10 @@ import threading
 from fastmcp import FastMCP
 
 from . import queries as q
+from . import cases_queries as cq
 from . import regs_queries as rq
+from .cases import connect as connect_cases
+from .cases import default_cases_db_path
 from .db import connect, default_db_path
 from .regs import connect as connect_regs
 from .regs import default_regs_db_path
@@ -24,7 +27,12 @@ mcp = FastMCP(
         "and tell them to verify on leginfo.legislature.ca.gov before relying on the text. "
         "The California Code of Regulations (agency rules, Titles 1-28) is available through "
         "the *_regulation(s) tools, copied from Cornell LII's quarterly mirror; tell users to "
-        "verify regulations on govt.westlaw.com/calregs."
+        "verify regulations on govt.westlaw.com/calregs. "
+        "California Supreme Court and Court of Appeal opinions (1850 to the latest quarterly "
+        "CourtListener dump) are available through the *_case(s) tools; "
+        "find_cases_citing_statute finds decisions that cite a code section. Give users the "
+        "case citation and CourtListener link, and remind them to check that a case is still "
+        "good law before relying on it."
     ),
 )
 
@@ -56,6 +64,20 @@ def _regs_conn():
             )
         conn = connect_regs(path, readonly=True)
         _local.regs_conn = conn
+    return conn
+
+
+def _cases_conn():
+    conn = getattr(_local, "cases_conn", None)
+    if conn is None:
+        path = default_cases_db_path()
+        if not path.exists():
+            raise q.LookupError_(
+                f"No case law database at {path}. Run `calaw-mcp fetch-db --cases` to download "
+                "it, or set CALAW_CASES_DB."
+            )
+        conn = connect_cases(path, readonly=True)
+        _local.cases_conn = conn
     return conn
 
 
@@ -207,6 +229,81 @@ def find_regulations_implementing(code: str, section: str, limit: int = 50) -> d
 def get_regulations_stats() -> dict:
     """When the regulations were last crawled, crawl progress, and section counts."""
     return rq.regs_stats(_regs_conn())
+
+
+@mcp.tool
+@_errors
+def lookup_case(citation: str | None = None, case_id: int | None = None,
+                include_text: bool = True, max_chars: int = 20000, offset: int = 0) -> dict:
+    """Get a California Supreme Court or Court of Appeal decision and its opinion text.
+
+    Pass a reporter citation ("60 Cal.4th 1", "1 Cal.App.5th 100", "17 Cal.3d 425",
+    "180 Cal.Rptr.3d 1"), a case name ("Tarasoff v. Regents"), or a case_id from another
+    tool. Long opinions come back in pieces of max_chars characters; pass next_offset as
+    offset to read on. include_text=false returns only the details.
+    """
+    return cq.lookup_case(_cases_conn(), citation, case_id, include_text, max_chars, offset)
+
+
+@mcp.tool
+@_errors
+def search_cases(query: str, court: str | None = None, date_from: str | None = None,
+                 date_to: str | None = None, published_only: bool = False, limit: int = 10,
+                 offset: int = 0) -> dict:
+    """Full-text search of California appellate opinions, or find a case by name.
+
+    Plain words are ANDed; FTS5 syntax ("exact phrase", OR, NOT, NEAR(a b, 10), prefix*)
+    also works. A query like "People v. Anderson" also matches case names. court is
+    'supreme', 'appeal' or 'appellate division'; dates are YYYY or YYYY-MM-DD.
+    """
+    return cq.search_cases(_cases_conn(), query, court, date_from, date_to, published_only,
+                           limit, offset)
+
+
+@mcp.tool
+@_errors
+def find_cases_citing_statute(citation: str | None = None, code: str | None = None,
+                              section: str | None = None, article: str | None = None,
+                              court: str | None = None, date_from: str | None = None,
+                              date_to: str | None = None, published_only: bool = False,
+                              sort: str = "cited_by", limit: int = 25, offset: int = 0) -> dict:
+    """California decisions that cite a code section or a section of the Constitution.
+
+    Pass a citation ("Pen. Code § 187", "Code Civ. Proc. § 425.16", "Cal. Const., art. I,
+    § 7") or code + section. sort: cited_by (most-cited cases first, the default), newest,
+    oldest, or mentions (cases that discuss the section most).
+    """
+    return cq.cases_citing_statute(_cases_conn(), citation, code, section, article, court,
+                                   date_from, date_to, published_only, sort, limit, offset)
+
+
+@mcp.tool
+@_errors
+def find_cases_citing_regulation(citation: str | None = None, title: str | None = None,
+                                 section: str | None = None, court: str | None = None,
+                                 date_from: str | None = None, date_to: str | None = None,
+                                 sort: str = "cited_by", limit: int = 25, offset: int = 0) -> dict:
+    """California decisions that cite a California Code of Regulations section
+    ("Cal. Code Regs., tit. 8, § 3203", "8 CCR 3203", or title + section)."""
+    return cq.cases_citing_regulation(_cases_conn(), citation, title, section, court,
+                                      date_from, date_to, sort, limit, offset)
+
+
+@mcp.tool
+@_errors
+def get_case_citations(citation: str | None = None, case_id: int | None = None,
+                       direction: str = "cited_by", court: str | None = None,
+                       sort: str = "cited_by", limit: int = 25, offset: int = 0) -> dict:
+    """Which California decisions cite a case (direction="cited_by"), or which ones it
+    cites (direction="cites"). sort: cited_by, newest, oldest, or mentions."""
+    return cq.case_citations(_cases_conn(), citation, case_id, direction, court, sort, limit, offset)
+
+
+@mcp.tool
+@_errors
+def get_cases_stats() -> dict:
+    """Which CourtListener dump the case law comes from, and how many decisions per court."""
+    return cq.cases_stats(_cases_conn())
 
 
 def main() -> None:
