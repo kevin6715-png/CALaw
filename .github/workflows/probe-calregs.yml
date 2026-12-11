@@ -5,6 +5,9 @@ on:
     branches: [claude/project-thread-761s1y]
     paths: [.github/workflows/probe-calregs.yml]
 
+permissions:
+  contents: write
+
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -24,7 +27,12 @@ jobs:
           get title1      "https://govt.westlaw.com/calregs/Browse/Home/California/CaliforniaCodeofRegulations?guid=I9C1B8F50D45A11DEA95CA4428EC25FA0&originationContext=documenttoc&transitionType=Default&contextData=(sc.Default)"
           get search      "https://govt.westlaw.com/calregs/Search/Results?t_querytext=%22Cal.+Code+Regs.%22+tit.+8%2C+%C2%A7+3203&t_T1=8&t_S1=3203"
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: calregs-probe
-          path: out
+          path: repo
+      - name: Commit results to the branch (my sandbox can't download artifacts)
+        run: |
+          cd repo
+          rm -rf probe-out && cp -r ../out probe-out
+          git config user.name github-actions && git config user.email github-actions@users.noreply.github.com
+          git add probe-out && git commit -qm "Probe output" && git push
