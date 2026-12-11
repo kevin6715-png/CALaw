@@ -1,0 +1,7 @@
+robots 200 2280 https://www.law.cornell.edu/robots.txt
+root 200 27622 https://www.law.cornell.edu/regulations/california
+title8 200 26375 https://www.law.cornell.edu/regulations/california/title-8
+t25s 200 27622 https://www.law.cornell.edu/regulations/california/Cal-Code-Regs-Tit-25-Sec-1120
+t2s 200 27622 https://www.law.cornell.edu/regulations/california/2-CCR-100
+t22ss 200 27622 https://www.law.cornell.edu/regulations/california/Cal-Code-Regs-Tit-22-SS-70751
+sitemap 404 228 https://www.law.cornell.edu/sitemap.xml
