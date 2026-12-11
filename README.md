@@ -42,7 +42,7 @@ browsing, and version tracking.
 Needs Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/kevin6715-png/Calwa-mcp.git calaw-mcp
+git clone https://github.com/kevin6715-png/CALaw.git calaw-mcp
 cd calaw-mcp
 uv sync
 

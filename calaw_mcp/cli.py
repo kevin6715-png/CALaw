@@ -69,7 +69,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--code")
     sub.add_parser("stats")
     f = sub.add_parser("fetch-db", help="download the latest prebuilt database from a GitHub release (needs gh)")
-    f.add_argument("--repo", default=os.environ.get("CALAW_REPO", "kevin6715-png/Calwa-mcp"))
+    f.add_argument("--repo", default=os.environ.get("CALAW_REPO", "kevin6715-png/CALaw"))
     f.add_argument("--regs", action="store_true", help="also download the regulations database")
     cr = sub.add_parser("crawl-regs", help="crawl Cornell LII's California Code of Regulations (resumable)")
     cr.add_argument("--max-minutes", type=float, default=330, help="stop after this long (default 330)")

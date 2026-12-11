@@ -34,7 +34,7 @@ SCHEMA_VERSION = "1"
 # Title 24 (Building Standards Code) is mostly privately copyrighted model codes (ICC, NFPA)
 # that California adopts by reference; leave it out of a database that may be published.
 DEFAULT_SKIP_TITLES = ("24",)
-USER_AGENT = "calaw-mcp/0.1 (personal research; +https://github.com/kevin6715-png/Calwa-mcp)"
+USER_AGENT = "calaw-mcp/0.1 (personal research; +https://github.com/kevin6715-png/CALaw)"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS reg_meta (key TEXT PRIMARY KEY, value TEXT);
