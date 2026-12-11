@@ -84,6 +84,7 @@ CREATE INDEX IF NOT EXISTS idx_cases_date ON cases(date_filed);
 CREATE TABLE IF NOT EXISTS case_cites (
     case_id INTEGER NOT NULL,
     volume INTEGER, reporter TEXT, page TEXT,
+    type INTEGER,                    -- CourtListener: 2 official state, 3 regional, 6 LEXIS, 7 West, 8 neutral
     reporter_norm TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_case_cites ON case_cites(reporter_norm, volume, page);
@@ -209,6 +210,20 @@ class _Stream:
             self.proc = subprocess.Popen(["bash", "-c", cmd], stdout=subprocess.PIPE)
             self.fh = self.proc.stdout
 
+    def rows(self, *cols: str):
+        """Yield just the named columns of each row, as tuples (fast path for big files)."""
+        text = io.TextIOWrapper(self.fh, encoding="utf-8", errors="replace", newline="")
+        reader = csv.reader(text, escapechar="\\", doublequote=False)
+        header = next(reader)
+        n = len(header)
+        idx = [header.index(c) for c in cols]
+        for row in reader:
+            if len(row) == n:
+                yield tuple(row[i] for i in idx)
+        text.close()
+        if self.proc and self.proc.wait() != 0:
+            raise RuntimeError(f"Reading {self.name} failed (exit {self.proc.returncode}).")
+
     def __iter__(self):
         text = io.TextIOWrapper(self.fh, encoding="utf-8", errors="replace", newline="")
         reader = csv.reader(text, escapechar="\\", doublequote=False)
@@ -282,9 +297,9 @@ def build(date: str | None = None, db_path: Path | None = None, source: str | No
     # 2. dockets: which belong to California courts
     stage("dockets")
     dockets: dict[int, tuple[str, str]] = {}
-    for r in _Stream("dockets", date, source):
-        if r["court_id"] in courts:
-            dockets[int(r["id"])] = (r["court_id"], r["docket_number"])
+    for did, court, num in _Stream("dockets", date, source).rows("id", "court_id", "docket_number"):
+        if court in courts:
+            dockets[int(did)] = (court, num)
     stats["dockets"] = len(dockets)
     stage(f"  {len(dockets):,} California dockets")
 
@@ -298,7 +313,7 @@ def build(date: str | None = None, db_path: Path | None = None, source: str | No
         cid = int(r["id"])
         if only_ids is not None and cid not in only_ids:
             continue
-        summary = next((html_to_text(r[c]) for c in ("syllabus", "summary", "headnotes", "headmatter")
+        summary = next((html_to_text(r[c]) for c in ("syllabus", "summary", "headnotes")
                         if r.get(c, "").strip()), None)
         conn.execute(
             "INSERT INTO cases (id, court, date_filed, date_approximate, case_name, case_name_full,"
@@ -319,15 +334,18 @@ def build(date: str | None = None, db_path: Path | None = None, source: str | No
 
     # 4. reporter citations
     stage("citations")
-    for r in _Stream("citations", date, source):
-        cid = _int(r["cluster_id"])
+    for cid, vol, rep, page, typ in _Stream("citations", date, source).rows(
+            "cluster_id", "volume", "reporter", "page", "type"):
+        cid = _int(cid)
         if cid in clusters:
-            conn.execute("INSERT INTO case_cites VALUES (?,?,?,?,?)",
-                         (cid, _int(r["volume"]), r["reporter"], r["page"], norm_reporter(r["reporter"])))
+            conn.execute("INSERT INTO case_cites VALUES (?,?,?,?,?,?)",
+                         (cid, _int(vol), rep, page, _int(typ), norm_reporter(rep)))
+    # Display string: official California reports first, then regional and West, LEXIS last.
     rows = conn.execute(
         "SELECT case_id, group_concat(volume || ' ' || replace(reporter, '. ', '.') || ' ' || page, '; ')"
-        " FROM (SELECT * FROM case_cites ORDER BY case_id, CASE WHEN reporter LIKE 'Cal.%' THEN 0"
-        " ELSE 1 END, reporter) GROUP BY case_id").fetchall()
+        " FROM (SELECT * FROM case_cites ORDER BY case_id, CASE WHEN type=2 AND reporter LIKE 'Cal.%'"
+        " AND reporter NOT LIKE '%LEXIS%' AND reporter NOT LIKE '%Daily%' THEN 0 WHEN type IN (2, 3) THEN 1 WHEN type=8 THEN 2"
+        " WHEN type=7 THEN 3 ELSE 4 END, reporter) GROUP BY case_id").fetchall()
     conn.executemany("UPDATE cases SET citations=? WHERE id=?", [(c, i) for i, c in rows])
     conn.commit()
 
@@ -371,14 +389,15 @@ def build(date: str | None = None, db_path: Path | None = None, source: str | No
     # 6. which California decisions cite which
     stage("citation-map")
     links: dict[tuple[int, int], int] = {}
-    for r in _Stream("citation-map", date, source):
-        a = ops.get(_int(r["citing_opinion_id"]) or -1)
+    for citing, cited, depth in _Stream("citation-map", date, source).rows(
+            "citing_opinion_id", "cited_opinion_id", "depth"):
+        a = ops.get(_int(citing) or -1)
         if a is None:
             continue
-        b = ops.get(_int(r["cited_opinion_id"]) or -1)
+        b = ops.get(_int(cited) or -1)
         if b is None or a == b:
             continue
-        links[(b, a)] = links.get((b, a), 0) + (_int(r["depth"]) or 1)
+        links[(b, a)] = links.get((b, a), 0) + (_int(depth) or 1)
     conn.executemany("INSERT INTO case_links VALUES (?,?,?)", [(a, b, d) for (b, a), d in links.items()])
     stats["case_links"] = len(links)
     del links, ops

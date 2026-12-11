@@ -194,3 +194,18 @@ def test_stats(db):
     s = cq.cases_stats(db)
     assert s["cases_by_court"] == {"Cal. Supreme Ct.": 1, "Cal. Ct. App.": 1}
     assert s["dump"] == DATE
+
+
+def test_default_code_footnote():
+    t = ("Defendant was convicted under section 245.1 All further statutory references are to the "
+         "Penal Code unless otherwise indicated. Under section 12031, subdivision (a)(1), and "
+         "§§ 186.22, 667.5, the court erred. See also section 526a of the Code of Civil Procedure, "
+         "28 U.S.C. § 1291, Evid. Code, § 352, section 5 of the Act, Cal. Code Regs., tit. 15, § 3000, "
+         "and Cal. Const., art. I, § 16.")
+    got = statute_cites(t)
+    assert got[("PEN", "", "12031")] == 1
+    assert ("PEN", "", "186.22") in got and ("PEN", "", "667.5") in got
+    assert ("PEN", "", "245.1") not in got   # before the footnote
+    for bad in ("526a", "1291", "352", "5", "16", "3000"):
+        assert ("PEN", "", bad) not in got, bad
+    assert ("CCP", "", "526a") in got and ("EVID", "", "352") in got

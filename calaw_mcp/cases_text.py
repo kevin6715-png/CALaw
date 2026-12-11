@@ -10,8 +10,10 @@ an opinion, in the forms California courts use:
     Cal. Const., art. I, § 7            article I, section 7 of the California Constitution
     Cal. Code Regs., tit. 8, § 3203     tit. 22, § 70751        8 CCR 3203
 
-A bare "section 187" (with the code named earlier in the opinion) is not counted: we
-can't tell which code it belongs to without reading the opinion.
+Most California opinions name the code once in a footnote ("All further statutory
+references are to the Penal Code") and then write just "section 187" or "§ 187". When an
+opinion has such a sentence, its bare section cites after that point are counted for
+that code. Without one, bare cites are not counted.
 """
 
 from __future__ import annotations
@@ -99,28 +101,23 @@ _NUM = r"\d+(?:\.\d+)*(?:[a-z](?![a-z]))?"
 _SUBD = r"(?:\s*\([0-9A-Za-z]{1,4}\))*"
 _SUBD_WORDS = rf"(?:\s*,?\s*subd(?:ivision|s?)?\.?\s*\([0-9A-Za-z]{{1,4}}\){_SUBD})?"
 _NUMLIST = rf"{_NUM}{_SUBD}(?:\s*(?:,|,?\s*(?:and|or|&)|-|–|through|to)\s*{_NUM}{_SUBD})*"
-_MARK_ONE = r"(?:§|sec\.|section)"
-_MARK_MANY = r"(?:§§|secs\.|sections)"
 
-# "Pen. Code, § 187" / "Penal Code section 187" / "Code Civ. Proc., §§ 425.16, 425.17"
-_FWD = re.compile(
-    rf"(?<![A-Za-z])(?P<name>{_NAME_ALT})\s*,?\s*(?:(?P<many>{_MARK_MANY})\s*(?P<nums>{_NUMLIST})"
-    rf"|{_MARK_ONE}\s*(?P<num>{_NUM}))",
-    re.I,
-)
-# "section 187 of the Penal Code" / "sections 1101 and 1108 of the Evidence Code"
-_REV = re.compile(
-    rf"(?:(?P<many>{_MARK_MANY})\s*(?P<nums>{_NUMLIST})|{_MARK_ONE}\s*(?P<num>{_NUM}){_SUBD}{_SUBD_WORDS})"
-    rf"\s*,?\s*of\s+(?:the\s+)?(?:California\s+)?(?P<name>{_NAME_ALT})",
-    re.I,
-)
+# Every citation form we read has a section mark followed by a number. statute_cites
+# finds the marks (one cheap scan) and then looks at a short window before and after
+# each one; running the big code-name alternation over the whole text was ~10x slower.
+_MARK = re.compile(r"(?:(?P<many>§§|\bsecs\.|\bsections)|(?P<one>§|\bsec\.|\bsection))\s*(?=\d)", re.I)
+_ONE_NUM = re.compile(rf"{_NUM}")
+_MANY_NUMS = re.compile(_NUMLIST, re.I)
+# "Pen. Code, " right before the mark
+_NAME_BEFORE = re.compile(rf"(?<![A-Za-z])(?P<name>{_NAME_ALT})\s*,?\s*$", re.I)
+# "(a), of the Penal Code" right after the number(s)
+_NAME_AFTER = re.compile(rf"{_SUBD}{_SUBD_WORDS}\s*,?\s*of\s+(?:the\s+)?(?:California\s+)?(?P<name>{_NAME_ALT})", re.I)
 _CONST = r"(?:Cal(?:\.|ifornia)\s*Const(?:\.|itution)?|Const\.)"
 _ART = r"(?P<art>[IVXL]+(?:\s?[A-D])?|\d+[A-Z]?)\b"
-_CONS_FWD = re.compile(
-    rf"{_CONST}\s*,?\s*art(?:\.|icle)\s*{_ART}\s*,?\s*(?:§|sec(?:\.|tion))\s*(?P<num>{_NUM})", re.I)
-_CONS_REV = re.compile(
-    rf"art(?:\.|icle)\s*{_ART}\s*,?\s*(?:§|sec(?:\.|tion))\s*(?P<num>{_NUM}){_SUBD}\s*,?\s*of\s+"
-    rf"(?:the\s+)?(?:California|state|our\s+state)\s+Constitution", re.I)
+_CONS_BEFORE = re.compile(rf"{_CONST}\s*,?\s*art(?:\.|icle)\s*{_ART}\s*,?\s*$", re.I)
+_ART_BEFORE = re.compile(rf"\bart(?:\.|icle)\s*{_ART}\s*,?\s*$", re.I)
+_CONS_AFTER = re.compile(rf"{_SUBD}\s*,?\s*of\s+(?:the\s+)?(?:California|state|our\s+state)\s+Constitution", re.I)
+_WINDOW = 90
 
 
 def _expand(nums: str) -> list[str]:
@@ -132,20 +129,67 @@ def _code_of(name: str) -> str | None:
     return _NAME_LOOKUP.get(re.sub(r"[^a-z]", "", name.lower().replace("&", "and")))
 
 
+_DEFAULT = re.compile(
+    rf"(?:statutory|section|code)\s+references\s+(?:in\s+this\s+opinion\s+|herein\s+)?"
+    rf"(?:are|will\s+be)\s+to\s+(?:the\s+)?(?:California\s+)?(?P<name>{_NAME_ALT})", re.I)
+_REFS = re.compile(r"references", re.I)
+# A bare cite that is really to something else: "section 5 of the Act", "28 U.S.C. § 1291",
+# "art. I, § 7", "rule 8.1115", "tit. 15, § 3000", "Stats. 1990, ch. 12, § 3".
+_NOT_BEFORE = re.compile(r"(?:U\.\s?S\.\s?C\.?|C\.\s?F\.\s?R\.?|Code|Regs?\.|tit(?:\.|le)\s*\d+|art\.|article\s+[IVXL]+|"
+                         r"ch\.|chapter\s+\d+|Stats?\.|Act|Rules?|U\.S\.|Const\.|Constitution)\s*,?\s*$", re.I)
+_NOT_AFTER = re.compile(r"[\w.()\s,-]{0,40}?\bof\s+(?:the\s+|this\s+|that\s+|said\s+)?"
+                        r"(?:[A-Z][\w.&']*\s+){0,6}(?:Code|Procedure|Act|Constitution|title|article|chapter|U\.S\.C|Statutes|Rules)", re.S)
+
+
+def _default_code(text: str) -> tuple[str, int] | None:
+    """The code named in "All further statutory references are to the X Code", and where."""
+    for m in _REFS.finditer(text):
+        d = _DEFAULT.match(text, max(0, m.start() - 10)) or _DEFAULT.search(text, max(0, m.start() - 10), m.end() + 80)
+        if d and (code := _code_of(d.group("name"))):
+            return code, d.end()
+    return None
+
+
 def statute_cites(text: str) -> Counter:
     """Counter of (code, article, section) -> mentions. article is '' except for CONS."""
     out: Counter = Counter()
-    for rx in (_FWD, _REV):
-        for m in rx.finditer(text):
-            code = _code_of(m.group("name"))
-            if not code:
-                continue
-            nums = _expand(m.group("nums")) if m.group("nums") else [m.group("num").lower()]
+    default = _default_code(text)
+    for m in _MARK.finditer(text):
+        start, end = m.span()
+        if m.group("many"):
+            nm = _MANY_NUMS.match(text, end)
+            nums = _expand(nm.group()) if nm else []
+        else:
+            nm = _ONE_NUM.match(text, end)
+            nums = [nm.group().lower()] if nm else []
+        if not nm:
+            continue
+        before = text[max(0, start - _WINDOW): start]
+        b = _NAME_BEFORE.search(before)
+        if b and (code := _code_of(b.group("name"))):
             for n in nums:
                 out[(code, "", n)] += 1
-    for rx in (_CONS_FWD, _CONS_REV):
-        for m in rx.finditer(text):
-            out[("CONS", m.group("art").upper().replace(" ", ""), m.group("num").lower())] += 1
+            continue
+        a = _NAME_AFTER.match(text, nm.end())
+        if a and (code := _code_of(a.group("name"))):
+            for n in nums:
+                out[(code, "", n)] += 1
+            continue
+        c = _CONS_BEFORE.search(before)
+        if not c and (c := _ART_BEFORE.search(before)) and not _CONS_AFTER.match(text, nm.end()):
+            c = None
+        if c:
+            if m.group("one"):
+                out[("CONS", c.group("art").upper().replace(" ", ""), nums[0])] += 1
+            continue
+        if not default or start < default[1]:
+            continue
+        if _NOT_BEFORE.search(before[-25:]) or _NOT_AFTER.match(text, nm.end(), nm.end() + 120):
+            continue
+        if re.match(r"[\w.]*\s*U\.S\.", text[nm.end(): nm.end() + 12]):
+            continue
+        for n in nums:
+            out[(default[0], "", n)] += 1
     return out
 
 
@@ -166,9 +210,14 @@ _REG = re.compile(
 )
 
 
+_REG_HINT = re.compile(r"C\.?\s?C\.?\s?R|Regs|Regulations|Admin(?:istrative|\.)\s*Code|\btit\.", re.I)
+
+
 def reg_cites(text: str) -> Counter:
     """Counter of (title, section) -> mentions for California Code of Regulations cites."""
     out: Counter = Counter()
+    if not _REG_HINT.search(text):
+        return out
     for m in _REG.finditer(text):
         title = (m.group("t1") or m.group("t2") or m.group("t3") or m.group("t4")).lstrip("0")
         if title and 1 <= int(title) <= 28:
