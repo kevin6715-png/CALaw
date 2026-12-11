@@ -9,7 +9,10 @@ import threading
 from fastmcp import FastMCP
 
 from . import queries as q
+from . import regs_queries as rq
 from .db import connect, default_db_path
+from .regs import connect as connect_regs
+from .regs import default_regs_db_path
 
 mcp = FastMCP(
     "calaw",
@@ -18,7 +21,10 @@ mcp = FastMCP(
         "from the Legislative Counsel's PUBINFO data. Use lookup_section for a known "
         "citation, search_statutes to find sections by words, browse_code to walk a code's "
         "table of contents. Always give the user the source_url and the effective date, "
-        "and tell them to verify on leginfo.legislature.ca.gov before relying on the text."
+        "and tell them to verify on leginfo.legislature.ca.gov before relying on the text. "
+        "The California Code of Regulations (agency rules, Titles 1-28) is available through "
+        "the *_regulation(s) tools, copied from Cornell LII's quarterly mirror; tell users to "
+        "verify regulations on govt.westlaw.com/calregs."
     ),
 )
 
@@ -36,6 +42,20 @@ def _conn():
             )
         conn = connect(path, readonly=True)
         _local.conn = conn
+    return conn
+
+
+def _regs_conn():
+    conn = getattr(_local, "regs_conn", None)
+    if conn is None:
+        path = default_regs_db_path()
+        if not path.exists():
+            raise q.LookupError_(
+                f"No regulations database at {path}. Run `calaw-mcp fetch-db --regs` to download "
+                "it (or `calaw-mcp crawl-regs` to build it, which takes days), or set CALAW_REGS_DB."
+            )
+        conn = connect_regs(path, readonly=True)
+        _local.regs_conn = conn
     return conn
 
 
@@ -125,6 +145,68 @@ def find_references_to(citation: str | None = None, code: str | None = None,
 def get_database_stats() -> dict:
     """When the data was last updated and how many sections it holds."""
     return q.stats(_conn())
+
+
+@mcp.tool
+@_errors
+def lookup_regulation(citation: str | None = None, title: str | None = None,
+                      section: str | None = None) -> dict:
+    """Get the text of one California Code of Regulations section.
+
+    Pass a citation ("Cal. Code Regs., tit. 8, § 3203", "8 CCR 3203", "Title 22,
+    section 70751") or title + section. Returns the text, the Authority/Reference note
+    (the statutes it implements), the history note and the source link.
+    """
+    return rq.lookup_regulation(_regs_conn(), citation, title, section)
+
+
+@mcp.tool
+@_errors
+def search_regulations(query: str, title: str | None = None, limit: int = 20,
+                       offset: int = 0) -> dict:
+    """Full-text search across current California regulations (headings, text, notes).
+
+    Plain words are ANDed together; FTS5 syntax ("phrase", OR, NOT, NEAR(), prefix*) also
+    works. Optional title filter, e.g. "8" for Industrial Relations.
+    """
+    return rq.search_regulations(_regs_conn(), query, title, limit, offset)
+
+
+@mcp.tool
+@_errors
+def browse_regulations(title: str | None = None, path: str | None = None) -> dict:
+    """Walk the CCR table of contents.
+
+    No arguments lists the titles. Pass title (e.g. "8") for its divisions, or a child's
+    path to go deeper; the lowest levels list their sections.
+    """
+    return rq.browse_regulations(_regs_conn(), title, path)
+
+
+@mcp.tool
+@_errors
+def get_regulation_history(citation: str | None = None, title: str | None = None,
+                           section: str | None = None) -> dict:
+    """Every version of a regulation this database has recorded since its first crawl."""
+    return rq.regulation_history(_regs_conn(), citation, title, section)
+
+
+@mcp.tool
+@_errors
+def find_regulations_implementing(code: str, section: str, limit: int = 50) -> dict:
+    """Regulations whose Authority or Reference note cites a statute section.
+
+    For example code "Labor Code" (or LAB) and section "6401.7" finds the Cal/OSHA rules
+    adopted under or implementing it.
+    """
+    return rq.regulations_implementing(_regs_conn(), code, section, limit)
+
+
+@mcp.tool
+@_errors
+def get_regulations_stats() -> dict:
+    """When the regulations were last crawled, crawl progress, and section counts."""
+    return rq.regs_stats(_regs_conn())
 
 
 def main() -> None:

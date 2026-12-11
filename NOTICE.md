@@ -7,6 +7,14 @@ Statute text comes from the California Legislative Counsel's PUBINFO downloads
 not published or endorsed by the State of California. The official text is at
 https://leginfo.legislature.ca.gov/. Verify there before relying on anything.
 
+Regulation text (the California Code of Regulations) is copied from the Legal
+Information Institute at Cornell Law School (https://www.law.cornell.edu/regulations/california).
+The government text is in the public domain; LII's markup and navigation are
+licensed CC BY-NC-SA 2.5, and this project strips them, keeping only the text. LII's
+robots.txt crawl delay is honored. The official CCR is published by the Office of
+Administrative Law at https://govt.westlaw.com/calregs. This project is not affiliated
+with or endorsed by LII, Cornell, OAL or Thomson Reuters.
+
 ## Third-party code and design
 
 - `calaw_mcp/caml.py` and the PUBINFO format notes in `calaw_mcp/pubinfo.py` are

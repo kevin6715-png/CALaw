@@ -1,0 +1,77 @@
+name: Crawl regulations
+
+# Builds the California Code of Regulations database from Cornell LII's mirror.
+# LII asks crawlers to wait 10 seconds between pages, so one full pass ("round") takes
+# about a week and a half. Each run crawls for up to ~5.5 hours, saves its progress to
+# the `regs-latest` release (calregs.db.gz + state.json), and the next run continues.
+# Once a round finishes, runs skip in about a minute until the next round is due
+# (90 days later; LII updates the CCR quarterly).
+on:
+  schedule:
+    - cron: "20 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      max_minutes:
+        description: "Minutes to crawl in this run"
+        default: "320"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: crawl-regs
+  cancel-in-progress: false
+
+env:
+  TAG: regs-latest
+  GH_TOKEN: ${{ github.token }}
+  CALAW_REGS_DB: ${{ github.workspace }}/calregs.db
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Is a crawl due?
+        id: due
+        run: |
+          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern state.json --dir prev 2>/dev/null; then
+            cat prev/state.json
+            next=$(jq -r '.next_round_after // ""' prev/state.json)
+            if [ -n "$next" ] && [ "$(date -u +%F)" \< "$next" ]; then
+              echo "Round complete; next round after $next. Nothing to do."
+              echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - if: steps.due.outputs.run == 'true'
+        uses: actions/checkout@v4
+      - if: steps.due.outputs.run == 'true'
+        uses: astral-sh/setup-uv@v5
+      - if: steps.due.outputs.run == 'true'
+        run: uv sync --group dev && uv run pytest -q tests/test_regs.py
+      - name: Fetch saved progress
+        if: steps.due.outputs.run == 'true'
+        run: |
+          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern calregs.db.gz --dir prev 2>/dev/null; then
+            gunzip -c prev/calregs.db.gz > "$CALAW_REGS_DB"
+          else
+            echo "No saved progress; starting fresh."
+          fi
+      - name: Crawl
+        if: steps.due.outputs.run == 'true'
+        run: uv run calaw-mcp crawl-regs --max-minutes "${{ inputs.max_minutes || '320' }}" --state-out state.json
+      - name: Save progress
+        if: always() && steps.due.outputs.run == 'true'
+        run: |
+          test -f "$CALAW_REGS_DB" || exit 0
+          test -f state.json || uv run calaw-mcp regs-stats > state.json
+          uv run calaw-mcp regs-lookup "8 CCR 3203" > /dev/null 2>&1 && echo "Smoke test OK" || echo "8 CCR 3203 not crawled yet"
+          gzip -9 -c "$CALAW_REGS_DB" > calregs.db.gz
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --latest=false \
+              --title "Regulations database (crawl in progress)" \
+              --notes "California Code of Regulations from Cornell LII. Updated by the Crawl regulations workflow; see state.json for progress."
+          fi
+          gh release upload "$TAG" calregs.db.gz state.json --repo "$GITHUB_REPOSITORY" --clobber
+          cat state.json
