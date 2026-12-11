@@ -118,6 +118,10 @@ def lookup_case(conn, citation: str | None = None, case_id: int | None = None,
     if r["summary"]:
         out["summary"] = r["summary"][:3000]
     ops = conn.execute("SELECT * FROM opinions WHERE case_id=? ORDER BY id", (r["id"],)).fetchall()
+    # CourtListener sometimes keeps a "combined" copy next to the separate majority,
+    # concurrence and dissent; show the separate ones and skip the duplicate.
+    if len(ops) > 1 and any(o["type"] != "combined" for o in ops):
+        ops = [o for o in ops if o["type"] != "combined"]
     out["opinions"] = [{"type": o["type"], "author": o["author"], "length": len(o["text"] or "")}
                        for o in ops]
     if include_text:
@@ -274,11 +278,9 @@ def case_citations(conn, citation: str | None = None, case_id: int | None = None
 
 def cases_stats(conn) -> dict:
     meta = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM case_meta")}
-    by_court = {_court_name(c): n for c, n in conn.execute(
-        "SELECT court, COUNT(*) FROM cases GROUP BY court")}
     merged: dict[str, int] = {}
-    for k, v in by_court.items():
-        merged[k] = merged.get(k, 0) + v
+    for c, n in conn.execute("SELECT court, COUNT(*) FROM cases GROUP BY court"):
+        merged[_court_name(c)] = merged.get(_court_name(c), 0) + n
     span = conn.execute("SELECT MIN(date_filed), MAX(date_filed) FROM cases").fetchone()
     return {"dump": meta.get("dump"), "built": meta.get("built"), "source": meta.get("source"),
             "cases_by_court": merged, "earliest": span[0], "latest": span[1],
